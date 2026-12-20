@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<title>Javelin Fighter</title>
+<meta name="claude:search" content="Javelin Fighter is a two-fighter javelin duel game. Drag back with the mouse or finger to aim and set power, release to throw. Play against a bot with levels or with two players. Grey stick-figure artwork, similar to Bow Masters style duels.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f2f2f2;--fg:#222;--btn:#222;--btnfg:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1a1a1a;--fg:#eee;--btn:#eee;--btnfg:#111}}
+:root[data-theme="dark"]{--bg:#1a1a1a;--fg:#eee;--btn:#eee;--btnfg:#111}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+#wrap{position:relative;width:min(100vw,calc((100vh - 60px)*1000/560));max-width:1000px}
+canvas{width:100%;display:block;touch-action:none;border-radius:6px;background:#ddd}
+#menu{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.45);border-radius:6px;color:#fff;text-align:center}
+#menu h1{margin:0;font-size:clamp(24px,7vw,48px)}
+button{background:var(--btn);color:var(--btnfg);border:0;border-radius:8px;padding:12px 22px;font-size:clamp(14px,3.5vw,18px);font-weight:700;cursor:pointer}
+#menu button{background:#fff;color:#111}
+.hide{display:none!important}
+small{opacity:.7;text-align:center;padding:0 12px}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="c" width="1000" height="560"></canvas>
+<div id="menu">
+<h1>JAVELIN FIGHTER</h1>
+<div>Orqaga torting, qo'yib yuboring — nayza uchadi</div>
+<button id="b1">Botga qarshi</button>
+<button id="b2">2 o'yinchi</button>
+</div>
+</div>
+<small>Tanaga −25, boshga −50, yurakka tegsa +25 jon.</small>
+<script>
+(function(){
+const W=1000,H=560,G=620,VMAX=980,GROUND=H-22;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),menu=document.getElementById('menu');
+let vsBot=true,level=1,turn=0,winner=-1,since=0,state='menu',f=[],jav=null,stuck=[],pops=[],heart=null,hT=0,tt=0,shake=0;
+let drag=false,dS=null,dAng=0,dV=0,again=null;
+const R=Math.random;
+function hand(x){return{x:x.X+(x.side?8:-8),y:x.top-44}}
+function newRound(){
+ f.forEach(x=>{x.hp=100;x.dead=false;x.fall=0;x.hit=0;x.th=0;x.top=GROUND-170-R()*130;x.X=x.side?820+R()*80:100+R()*80});
+ if(vsBot)f[1].name='Bot · '+level+'-daraja';
+ jav=null;stuck=[];pops=[];winner=-1;turn=0;since=0;state='aim';spawnHeart();queueBot();
+}
+function start(bot){
+ vsBot=bot;
+ f=[{side:0,human:true,name:bot?'Siz':"1-o'yinchi",aim:-.7},{side:1,human:!bot,name:bot?'':"2-o'yinchi",aim:Math.PI+.7}];
+ menu.classList.add('hide');newRound();
+}
+function spawnHeart(){heart={x:380+R()*240,y:110+R()*130};}
+function queueBot(){if(state==='aim'&&!f[turn].human)tt=.9}
+function launch(x,ang,v){
+ const h=hand(x);
+ jav={x:h.x,y:h.y,vx:Math.cos(ang)*v,vy:Math.sin(ang)*v,ang,owner:f.indexOf(x)};
+ x.aim=ang;x.th=.35;state='fly';
+}
+function botThrow(){
+ const me=f[turn],en=f[1-turn],h=hand(me);
+ const dx=Math.abs(en.X-h.x),dy=h.y-(en.top-30);
+ let ang=.55+R()*.35;
+ const den=2*Math.cos(ang)**2*(dx*Math.tan(ang)-dy);
+ let v=den>0?Math.sqrt(G*dx*dx/den):VMAX;
+ const err=Math.max(.025,.13-level*.018);
+ v*=1+(R()*2-1)*err;ang+=(R()*2-1)*err*.4;v=Math.min(v,VMAX);
+ launch(me,me.side?Math.PI+ang:-ang,v);
+}
+function hitTest(x,px,py){
+ if(x.dead)return 0;
+ if((px-x.X)**2+(py-(x.top-52))**2<121)return 2;
+ if(px>x.X-9&&px<x.X+9&&py>x.top-44&&py<x.top)return 1;
+ return 0;
+}
+function towerHit(px,py){return f.some(x=>px>x.X-26&&px<x.X+26&&py>x.top&&py<GROUND)}
+function endTurn(){state='wait';tt=.7}
+function damage(x,amt,head,by){
+ x.hp=Math.max(0,x.hp-amt);x.hit=.4;shake=head?.35:.2;
+ pops.push({x:x.X,y:x.top-80,t:1.1,text:head?'BOSHGA! −'+amt:'−'+amt,c:head?'#c0141b':'#222'});
+ if(x.hp<=0){x.dead=true;winner=by;state='over';if(vsBot&&by===0)level++}
+}
+function update(dt){
+ f.forEach(x=>{x.th=Math.max(0,x.th-dt);x.hit=Math.max(0,x.hit-dt);if(x.dead)x.fall=Math.min(1,x.fall+dt*2.2)});
+ pops.forEach(p=>{p.t-=dt;p.y-=30*dt});pops=pops.filter(p=>p.t>0);
+ shake=Math.max(0,shake-dt);hT+=dt;
+ if(state==='aim'&&!f[turn].human){tt-=dt;if(tt<=0)botThrow()}
+ if(state==='wait'){tt-=dt;if(tt<=0){turn=1-turn;state='aim';since++;if(!heart&&since>=3){spawnHeart();since=0}queueBot()}}
+ if(state==='fly'&&jav){
+  for(let i=0;i<4&&jav;i++){
+   const s=dt/4;
+   jav.vy+=G*s;jav.x+=jav.vx*s;jav.y+=jav.vy*s;jav.ang=Math.atan2(jav.vy,jav.vx);
+   const tx=jav.x+Math.cos(jav.ang)*22,ty=jav.y+Math.sin(jav.ang)*22;
+   if(heart&&(tx-heart.x)**2+(ty-heart.y-4)**2<400){
+    const o=f[jav.owner];o.hp=Math.min(100,o.hp+25);
+    pops.push({x:heart.x,y:heart.y-20,t:1.1,text:'+25 jon',c:'#1f8f3a'});heart=null;since=0;
+   }
+   let done=false;
+   for(let k=0;k<f.length;k++){
+    const x=f[k],h=hand(x);
+    if(k===jav.owner&&Math.hypot(tx-h.x,ty-h.y)<40)continue;
+    const ht=hitTest(x,tx,ty);
+    if(ht>0){
+     stuck.push({x:jav.x,y:jav.y,a:jav.ang});const ow=jav.owner;jav=null;
+     damage(x,ht===2?50:25,ht===2,ow);if(state!=='over')endTurn();done=true;break;
+    }
+   }
+   if(done)break;
+   if(ty>=GROUND||towerHit(tx,ty)){stuck.push({x:jav.x,y:jav.y,a:jav.ang});jav=null;endTurn();break}
+   if(tx<-80||tx>W+80||ty>H+50){jav=null;endTurn();break}
+  }
+ }
+}
+// input
+function pos(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}}
+cv.addEventListener('pointerdown',e=>{
+ const p=pos(e);
+ if(state==='over'&&again&&p.x>again.x&&p.x<again.x+again.w&&p.y>again.y&&p.y<again.y+again.h){
+  if(winner===0||!vsBot)newRound();else newRound();return}
+ if(state==='aim'&&f[turn].human){drag=true;dS=p;dV=0;dAng=f[turn].aim;cv.setPointerCapture(e.pointerId)}
+});
+cv.addEventListener('pointermove',e=>{
+ if(!drag)return;const p=pos(e);
+ const dx=dS.x-p.x,dy=dS.y-p.y,l=Math.hypot(dx,dy);
+ if(l<8){dV=0;return}
+ dAng=Math.atan2(dy,dx);dV=Math.min(1,l/220)*VMAX;
+});
+function up(){if(drag&&dV>60&&state==='aim'&&f[turn].human)launch(f[turn],dAng,dV);drag=false}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',()=>{drag=false});
+// drawing
+const bg=document.createElement('canvas');bg.width=W;bg.height=H;
+(function(){
+ const g=bg.getContext('2d');let seed=7;const rr=()=>(seed=(seed*16807)%2147483647)/2147483647;
+ const gr=g.createLinearGradient(0,0,0,H);gr.addColorStop(0,'#e6e6e6');gr.addColorStop(1,'#b9b9b9');g.fillStyle=gr;g.fillRect(0,0,W,H);
+ function layer(c,by,amp,st){g.fillStyle=c;g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=st){const h=by-rr()*amp;g.lineTo(x,h);g.lineTo(x+st*.5,h-8-rr()*14);g.lineTo(x+st,h)}g.lineTo(W,H);g.fill()}
+ function castle(x,y,w,c){g.fillStyle=c;g.fillRect(x,y,w,H-y);for(let i=x;i<x+w;i+=16)g.fillRect(i,y-10,9,10)}
+ layer('#d4d4d4',250,40,26);
+ g.fillStyle='#c7c7c7';g.fillRect(800,140,40,300);g.beginPath();g.moveTo(796,142);g.lineTo(820,100);g.lineTo(844,142);g.fill();
+ layer('#bdbdbd',330,30,34);
+ castle(150,360,90,'#a3a3a3');castle(330,340,240,'#a8a8a8');castle(470,300,90,'#9f9f9f');castle(640,370,140,'#a6a6a6');
+ g.fillStyle='#1b1b1b';g.fillRect(0,GROUND,W,H-GROUND);for(let x=0;x<W;x+=18)g.fillRect(x,GROUND-7,11,7);
+})();
+function spear(x,y,a,col){
+ ctx.save();ctx.translate(x,y);ctx.rotate(a);ctx.strokeStyle=col||'#222';ctx.lineWidth=3;
+ ctx.beginPath();ctx.moveTo(-30,0);ctx.lineTo(22,0);ctx.stroke();
+ ctx.fillStyle=col||'#222';ctx.beginPath();ctx.moveTo(30,0);ctx.lineTo(18,-5);ctx.lineTo(18,5);ctx.fill();ctx.restore();
+}
+function fighter(x,i){
+ const col=x.hit>0?'#c0141b':'#111';
+ ctx.fillStyle='#1b1b1b';ctx.fillRect(x.X-26,x.top,52,GROUND-x.top);
+ for(let k=-26;k<26;k+=14)ctx.fillRect(x.X+k,x.top-8,8,8);
+ ctx.save();ctx.translate(x.X,x.top);
+ if(x.dead){ctx.rotate((x.side?1:-1)*x.fall*1.4);ctx.translate(0,x.fall*8)}
+ ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=5;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(0,-44);ctx.moveTo(0,-14);ctx.lineTo(-7,0);ctx.moveTo(0,-14);ctx.lineTo(7,0);
+ const a=(x.th>0?x.aim:(drag&&turn===i?dAng:x.aim));
+ ctx.moveTo(0,-38);ctx.lineTo(Math.cos(a+Math.PI)*0+(x.side?8:-8),-44);ctx.stroke();
+ ctx.beginPath();ctx.arc(0,-52,10,0,7);ctx.fill();ctx.restore();
+}
+function hp(x,i){
+ const bx=i?W-260:20;ctx.fillStyle='rgba(0,0,0,.25)';ctx.fillRect(bx,36,240,14);
+ ctx.fillStyle=x.hp>30?'#222':'#c0141b';ctx.fillRect(bx,36,240*x.hp/100,14);
+ ctx.fillStyle='#111';ctx.font='bold 14px system-ui';ctx.textAlign=i?'right':'left';ctx.fillText(x.name+'  '+x.hp,i?W-20:20,28);
+}
+function drawHeart(){
+ if(!heart)return;const y=heart.y+Math.sin(hT*3)*4;
+ ctx.fillStyle='#d4202a';ctx.beginPath();ctx.moveTo(heart.x,y+8);
+ ctx.bezierCurveTo(heart.x-18,y-4,heart.x-8,y-16,heart.x,y-6);ctx.bezierCurveTo(heart.x+8,y-16,heart.x+18,y-4,heart.x,y+8);ctx.fill();
+}
+function draw(){
+ ctx.save();ctx.clearRect(0,0,W,H);
+ if(shake>0)ctx.translate((R()-.5)*8,(R()-.5)*8);
+ ctx.drawImage(bg,0,0);
+ if(!f.length){ctx.restore();return}
+ stuck.forEach(s=>spear(s.x,s.y,s.a,'#444'));
+ drawHeart();
+ f.forEach(fighter);
+ if(drag&&dV>0&&state==='aim'){
+  const x=f[turn],h=hand(x);let px=h.x,py=h.y,vx=Math.cos(dAng)*dV,vy=Math.sin(dAng)*dV;
+  ctx.fillStyle='rgba(0,0,0,.55)';
+  for(let i=0;i<22;i++){for(let k=0;k<3;k++){vy+=G*.02/3;px+=vx*.02/3;py+=vy*.02/3}ctx.beginPath();ctx.arc(px,py,2.5,0,7);ctx.fill()}
+  spear(h.x,h.y,dAng);
+  ctx.fillStyle='#111';ctx.fillRect(W/2-60,H-14,120*dV/VMAX,6);
+ }
+ if(jav)spear(jav.x,jav.y,jav.ang);
+ pops.forEach(p=>{ctx.globalAlpha=Math.min(1,p.t*2);ctx.fillStyle=p.c;ctx.font='bold 20px system-ui';ctx.textAlign='center';ctx.fillText(p.text,p.x,p.y);ctx.globalAlpha=1});
+ f.forEach(hp);
+ ctx.fillStyle='#111';ctx.font='bold 15px system-ui';ctx.textAlign='center';
+ if(state==='aim')ctx.fillText(f[turn].human?(f[turn].name+" navbati"):"Bot o'ylayapti…",W/2,26);
+ if(state==='over'){
+  ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(0,0,W,H);ctx.fillStyle='#fff';ctx.font='bold 40px system-ui';
+  const t=vsBot?(winner===0?"G'ALABA! Keyingi daraja: "+level:"MAG'LUBIYAT"):(f[winner].name+" yutdi!");
+  ctx.fillText(t,W/2,H/2-30);
+  again={x:W/2-90,y:H/2+10,w:180,h:50};ctx.fillStyle='#fff';ctx.fillRect(again.x,again.y,again.w,again.h);
+  ctx.fillStyle='#111';ctx.font='bold 20px system-ui';ctx.fillText('Yana o\'ynash',W/2,H/2+42);
+ }
+ ctx.restore();
+}
+let last=performance.now();
+function loop(n){const dt=Math.min(.033,(n-last)/1000);last=n;if(f.length)update(dt);draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+document.getElementById('b1').onclick=()=>{level=1;start(true)};
+document.getElementById('b2').onclick=()=>start(false);
+})();
+</script>
+</body>
+</html>
